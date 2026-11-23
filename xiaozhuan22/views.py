@@ -1,4 +1,4 @@
-import os,re,ast,json
+import os,re,ast,json,io
 
 from django.db.models import Max
 from io import BytesIO
@@ -6,6 +6,7 @@ from docx.oxml.ns import qn
 from django.http import JsonResponse,FileResponse
 from django.shortcuts import render, redirect
 from fontTools.ttLib import TTFont
+from fontTools import subset
 from pypinyin import pinyin, Style
 from django.templatetags.static import static
 from utils.word_desp import get_word_des, get_clean_description
@@ -36,6 +37,44 @@ def get_font_cmap(font_path):
             print(f"解析字体失败: {font_path}", e)
             return set()
     return _font_cmap_cache[font_path]
+
+
+def get_subset_font(request):
+    char = request.GET.get("char", "").strip()
+    font_filename = request.GET.get("font", "").strip()
+
+    if not char or not font_filename:
+        return JsonResponse({"code": 400, "msg": "缺少参数"})
+
+    font_dir = os.path.join(settings.BASE_DIR, 'static', 'font')
+    font_path = os.path.join(font_dir, font_filename)
+
+    if not os.path.exists(font_path):
+        return JsonResponse({"code": 404, "msg": "原字体文件不存在"})
+
+    try:
+        # 1. 配置子集化选项
+        options = subset.Options()
+        # 顺手删掉之前导致报错的垂直排版表
+        options.drop_tables += ['vhea', 'vmtx', 'VORG']
+        # 2. 加载字体并只提取当前汉字
+        font = subset.load_font(font_path, options)
+        subsetter = subset.Subsetter(options=options)
+        subsetter.populate(text=char)
+        subsetter.subset(font)
+        # 3. 保存到内存并返回
+        buf = io.BytesIO()
+        font.save(buf)
+        buf.seek(0)
+        # 4. 强缓存（同一个字第二次查不消耗流量）
+        response = FileResponse(buf, content_type='font/ttf')
+        response['Cache-Control'] = 'public, max-age=31536000'
+        return response
+
+    except Exception as e:
+        print(f"字体子集化失败 {font_filename}: {e}")
+        # 降级：如果切片失败，直接返回原文件
+        return FileResponse(open(font_path, 'rb'), content_type='font/ttf')
 
 def UI(request):
     return render(request, 'xiaozhuanUI.html')
@@ -103,7 +142,7 @@ def convert(request):
                 font_name = os.path.splitext(filename)[0]
                 matched_fonts.append({
                     "name": font_name,
-                    "url": static(f"font/{filename}")
+                    "url": f"/xiaozhuan22/get_subset_font/?char={char}&font={filename}"
                 })
 
     if not matched_fonts:
@@ -160,7 +199,7 @@ def historyUI(request):
                     abs_path = os.path.join(font_dir, filename)
                     cmap = get_font_cmap(abs_path)  # 复用查字的缓存函数
                     if ord(char) in cmap:
-                        data.matched_font_url = static(f"font/{filename}")
+                        data.matched_font_url = f"/xiaozhuan22/get_subset_font/?char={char}&font={filename}"
                         data.font_name = os.path.splitext(filename)[0]
                         break  # 在历史页，找到一个字体展示就行
     context = {'datas': datas}

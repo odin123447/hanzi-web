@@ -4,6 +4,7 @@ from . import views
 app_name = 'xiaozhuan22'
 
 urlpatterns = [
+    path('get_subset_font/', views.get_subset_font, name='get_subset_font'),
     path('UI', views.UI, name="UI"),
     path('convert', views.convert, name='convert'),
     path('historyUI', views.historyUI, name="historyUI"),
