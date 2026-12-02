@@ -7,7 +7,6 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/static/css/base.css">
     <style>
-
         {% for data in datas %}
             {% if data.matched_font_url %}
             @font-face {
@@ -16,6 +15,7 @@
             }
             {% endif %}
         {% endfor %}
+
         body {
             font-family: "PingFang SC", "Microsoft Yahei", system-ui, -apple-system, sans-serif;
             color: var(--ink);

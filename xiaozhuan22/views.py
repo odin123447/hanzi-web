@@ -8,7 +8,6 @@ from django.shortcuts import render, redirect
 from fontTools.ttLib import TTFont
 from fontTools import subset
 from pypinyin import pinyin, Style
-from django.templatetags.static import static
 from utils.word_desp import get_word_des, get_clean_description
 from webapp_2 import settings
 from xiaozhuan22.models import History
@@ -199,7 +198,7 @@ def historyUI(request):
                     abs_path = os.path.join(font_dir, filename)
                     cmap = get_font_cmap(abs_path)  # 复用查字的缓存函数
                     if ord(char) in cmap:
-                        data.matched_font_url = f"/xiaozhuan22/get_subset_font/?char={char}&font={filename}"
+                        data.matched_font_url = f"/static/font/{filename}"
                         data.font_name = os.path.splitext(filename)[0]
                         break  # 在历史页，找到一个字体展示就行
     context = {'datas': datas}
