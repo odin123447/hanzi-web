@@ -23,9 +23,9 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = 'django-insecure-mtx+3ahj&j1zd132p(iorg5ezdwa&907i1b0di%9y0924%2a3#'
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = False
+DEBUG = True
 
-ALLOWED_HOSTS = ['39.96.192.252', '127.0.0.1']
+ALLOWED_HOSTS = []
 
 
 # Application definition
@@ -37,7 +37,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'xiaozhuan22',
+    'xiaozhuan22.apps.Xiaozhuan22Config',
     'jianfan22',
 ]
 
@@ -83,6 +83,9 @@ DATABASES = {
         'PASSWORD': '123456',
         'HOST': '127.0.0.1',
         'PORT': '3306',
+        'OPTIONS':{
+                'charset': 'utf8mb4',  # 强制使用 4 字节字符集
+        },
     }
 }
 

@@ -823,7 +823,7 @@
                 <div class="query-input">
                     <span class="q-label">输入汉字</span>
                     <input v-model="inputChar" maxlength="1" placeholder="如：书、马" @keyup.enter="searchChar">
-                    <button class="btn btn-primary" @click="searchChar">查询小篆</button>
+                    <button class="btn btn-primary" :disabled="isFetching"  @click="searchChar">[[ isFetching ? '查询中…' : '查询小篆' ]]</button>
                 </div>
                 <button class="btn btn-ghost" type="button" onclick="window.location.href='/xiaozhuan22/historyUI'">历史记录</button>
             </section>
@@ -1054,9 +1054,9 @@
                 inputChar: "",
                 currentChar: "",
                 charInfo: null,
-                {#charList: [],#}
                 index: 0,
 				fontList: [],
+                isFetching: false, // 新增：是否正在请求中
                 // ===== 批量导出 =====
                 showBatch: false,
                 batchText: "",
@@ -1079,19 +1079,10 @@
                 return (this.batchText.match(/[\u4e00-\u9fff]/g) || []).length
             }
         },
-        {% comment %}async created() {
-            // 页面初始化，读取charlist.json
-            try {
-                const resp = await fetch("{% static '../../data/charlist.json' %}")
-                this.charList = await resp.json()
-                console.log("加载小篆字库列表成功，总字数：", this.charList.length)
-            } catch (err) {
-                console.error("加载charlist.json失败", err)
-                alert("字库列表加载失败！")
-            }
-        },{% endcomment %}
         methods: {
             async fetchChar(char, action = '') {
+                if (this.isFetching) return; // 双重保险
+                this.isFetching = true;      // 锁定
                 const url = `${API_XIAOZHUAN}?char=${encodeURIComponent(char)}`
                     + (action ? `&action=${action}` : '')
                 try {
@@ -1128,10 +1119,13 @@
                 } catch (e) {
                     console.error(e)
                     alert('请求失败，请检查接口地址')
+                }finally {
+                    this.isFetching = false; // 无论成功失败，释放锁定
                 }
             },
 
             async searchChar() {
+                if (this.isFetching) return;
                 const text = this.inputChar.trim()
                 if (!text) {
                     alert('请输入汉字')

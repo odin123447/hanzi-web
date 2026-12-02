@@ -8,7 +8,7 @@ from django.shortcuts import render, redirect
 from fontTools.ttLib import TTFont
 from fontTools import subset
 from pypinyin import pinyin, Style
-from utils.word_desp import get_word_des, get_clean_description
+from utils.word_desp import get_word_des
 from webapp_2 import settings
 from xiaozhuan22.models import History
 from docx import Document
@@ -20,9 +20,8 @@ from django.utils import timezone
 
 
 
-# Create your views here.
+# 缓存字体解析结果
 _font_cmap_cache = {}
-
 def get_font_cmap(font_path):
     if font_path not in _font_cmap_cache:
         try:
@@ -34,9 +33,21 @@ def get_font_cmap(font_path):
             _font_cmap_cache[font_path] = cmap
         except Exception as e:
             print(f"解析字体失败: {font_path}", e)
-            return set()
+            _font_cmap_cache[font_path] = set()
     return _font_cmap_cache[font_path]
 
+# 缓存字体目录下的文件名列表
+_font_files_cache = []
+def get_all_fonts():
+    global _font_files_cache
+    if not _font_files_cache:
+        font_dir = os.path.join(settings.BASE_DIR, 'static', 'font')
+        if os.path.exists(font_dir):
+            _font_files_cache = [
+                f for f in os.listdir(font_dir)
+                if f.lower().endswith(('.ttf', '.otf'))
+            ]
+    return _font_files_cache
 
 def get_subset_font(request):
     char = request.GET.get("char", "").strip()
@@ -52,28 +63,29 @@ def get_subset_font(request):
         return JsonResponse({"code": 404, "msg": "原字体文件不存在"})
 
     try:
-        # 1. 配置子集化选项
         options = subset.Options()
-        # 顺手删掉之前导致报错的垂直排版表
         options.drop_tables += ['vhea', 'vmtx', 'VORG']
-        # 2. 加载字体并只提取当前汉字
         font = subset.load_font(font_path, options)
         subsetter = subset.Subsetter(options=options)
         subsetter.populate(text=char)
         subsetter.subset(font)
-        # 3. 保存到内存并返回
+
         buf = io.BytesIO()
         font.save(buf)
         buf.seek(0)
-        # 4. 强缓存（同一个字第二次查不消耗流量）
+
         response = FileResponse(buf, content_type='font/ttf')
         response['Cache-Control'] = 'public, max-age=31536000'
         return response
 
     except Exception as e:
         print(f"字体子集化失败 {font_filename}: {e}")
-        # 降级：如果切片失败，直接返回原文件
-        return FileResponse(open(font_path, 'rb'), content_type='font/ttf')
+        # 降级处理，修复句柄泄露
+        try:
+            f = open(font_path, 'rb')
+            return FileResponse(f, content_type='font/ttf')
+        except Exception as open_err:
+            return JsonResponse({"code": 500, "msg": "字体加载彻底失败"})
 
 def UI(request):
     return render(request, 'xiaozhuanUI.html')
@@ -126,23 +138,23 @@ def convert(request):
         radical = "暂无部首信息，该字信息待完善"
     else:
         radical = radical_raw
-    description = get_clean_description(word_data)
+    description = word_data.get("description", "暂无简介。")
 
     font_dir = os.path.join(settings.BASE_DIR, 'static', 'font')
     if not os.path.exists(font_dir):
         return JsonResponse({"code": 500, "msg": "找不到字体文件夹"})
 
     matched_fonts = []
-    for filename in os.listdir(font_dir):
-        if filename.lower().endswith(('.ttf', '.otf')):
-            abs_path = os.path.join(font_dir, filename)
-            cmap = get_font_cmap(abs_path)
-            if ord(char) in cmap:
-                font_name = os.path.splitext(filename)[0]
-                matched_fonts.append({
-                    "name": font_name,
-                    "url": f"/xiaozhuan22/get_subset_font/?char={char}&font={filename}"
-                })
+    font_dir = os.path.join(settings.BASE_DIR, 'static', 'font')
+    for filename in get_all_fonts():
+        abs_path = os.path.join(font_dir, filename)
+        cmap = get_font_cmap(abs_path)  # 此时因为 prewarm这里会瞬间命中缓存
+        if ord(char) in cmap:
+            font_name = os.path.splitext(filename)[0]
+            matched_fonts.append({
+                "name": font_name,
+                "url": f"/xiaozhuan22/get_subset_font/?char={char}&font={filename}"
+            })
 
     if not matched_fonts:
         return JsonResponse({"code": 404, "msg": f"所有字库中暂未收录【{char}】"})

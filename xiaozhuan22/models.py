@@ -9,3 +9,22 @@ class History(models.Model):
 
     class Meta:
         verbose_name = "小篆查询记录"
+
+class CharInfo(models.Model):
+    char = models.CharField(max_length=32, unique=True, db_index=True, verbose_name="汉字")
+    index = models.IntegerField(default=0, verbose_name="序号")
+    strokes = models.IntegerField(default=0, verbose_name="笔画数")
+    radicals = models.CharField(max_length=20, blank=True, null=True, verbose_name="部首")
+    frequency = models.IntegerField(default=0, verbose_name="频率")
+    structure = models.CharField(max_length=20, blank=True, null=True, verbose_name="结构")
+    # 基础拼音列表
+    pinyin = models.JSONField(default=list, verbose_name="拼音列表")
+    description = models.TextField(blank=True, default="暂无简介。", verbose_name="字义简介")
+
+    class Meta:
+        db_table = 'char_info'
+        verbose_name = '汉字信息'
+        verbose_name_plural = verbose_name
+
+    def __str__(self):
+        return self.char
