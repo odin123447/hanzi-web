@@ -89,6 +89,14 @@ DATABASES = {
     }
 }
 
+# 本地无 MySQL 时可改用 SQLite：
+# DATABASES = {
+#     'default': {
+#         'ENGINE': 'django.db.backends.sqlite3',
+#         'NAME': BASE_DIR / 'db.sqlite3',
+#     }
+# }
+
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators

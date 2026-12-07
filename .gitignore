@@ -1,3 +1,10 @@
 # 虚拟环境
 .venv/
 .idea/
+
+# Python 缓存
+__pycache__/
+*.pyc
+
+# 本地数据库
+db.sqlite3

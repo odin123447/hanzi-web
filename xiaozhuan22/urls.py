@@ -10,5 +10,6 @@ urlpatterns = [
     path('historyUI', views.historyUI, name="historyUI"),
     path('delete', views.delete_history, name="delete"),
     path('export-word', views.export_word, name='export_word'),
-    path('export-word-upload', views.export_word_upload, name='export_word_upload'),
+    path('extract-document', views.extract_document, name='extract_document'),
+    path('speak', views.speak_page, name='speak'),
 ]
