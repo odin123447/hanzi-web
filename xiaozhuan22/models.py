@@ -28,3 +28,12 @@ class CharInfo(models.Model):
 
     def __str__(self):
         return self.char
+
+
+class SpeechClip(models.Model):
+    token = models.CharField(max_length=32, unique=True, verbose_name="朗读标识")
+    text = models.TextField(verbose_name="朗读文本")
+    create_time = models.DateTimeField(auto_now_add=True, verbose_name="创建时间")
+
+    class Meta:
+        verbose_name = "朗读文本"

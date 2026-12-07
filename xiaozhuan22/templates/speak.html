@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>小篆文档朗读</title>
+    <style>
+        :root {
+            --paper: #f7f3ea;
+            --ink: #1b2430;
+            --muted: #7d8798;
+            --accent: #c82828;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            background: var(--paper);
+            color: var(--ink);
+            font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+            display: flex;
+            justify-content: center;
+            padding: 40px 16px;
+        }
+        .page { width: 100%; max-width: 760px; }
+        h1 {
+            font-size: 26px;
+            margin: 0 0 6px;
+            letter-spacing: 2px;
+        }
+        .meta {
+            color: var(--muted);
+            font-size: 13px;
+            margin-bottom: 20px;
+        }
+        .card {
+            background: #fffdf8;
+            border: 1px solid #e6ddcc;
+            border-radius: 12px;
+            padding: 24px;
+            box-shadow: 0 6px 24px rgba(27, 36, 48, 0.06);
+        }
+        .text-box {
+            max-height: 46vh;
+            overflow-y: auto;
+            line-height: 2;
+            font-size: 17px;
+            white-space: pre-wrap;
+            word-break: break-word;
+            padding-right: 6px;
+        }
+        .status {
+            margin-top: 16px;
+            font-size: 13px;
+            color: var(--muted);
+            min-height: 20px;
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 10px;
+            margin-top: 18px;
+        }
+        button {
+            border: none;
+            border-radius: 8px;
+            padding: 10px 20px;
+            font-size: 15px;
+            cursor: pointer;
+            font-family: inherit;
+            transition: opacity .15s;
+        }
+        button:disabled { opacity: .45; cursor: not-allowed; }
+        .primary { background: var(--accent); color: #fff; }
+        .ghost {
+            background: transparent;
+            border: 1px solid #d8cfbf;
+            color: var(--ink);
+        }
+        .rate {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 13px;
+            color: var(--muted);
+            margin-left: auto;
+        }
+        input[type="range"] { accent-color: var(--accent); width: 110px; }
+    </style>
+</head>
+<body>
+<div class="page">
+    <h1>小篆文档朗读</h1>
+    <div class="meta">共 {{ char_count }} 个字符 · 由浏览器语音朗读</div>
+
+    <div class="card">
+        <div class="text-box" id="textBox">{{ text }}</div>
+        <div class="status" id="status">点击“开始朗读”后，文档内容会被逐句朗读。</div>
+
+        <div class="controls">
+            <button class="primary" id="startBtn">开始朗读</button>
+            <button class="ghost" id="pauseBtn" disabled>暂停</button>
+            <button class="ghost" id="stopBtn" disabled>停止</button>
+            <label class="rate">语速
+                <input type="range" id="rateRange" min="0.6" max="1.5" step="0.1" value="0.9">
+                <span id="rateLabel">0.9x</span>
+            </label>
+        </div>
+    </div>
+</div>
+
+<script>
+    const fullText = "{{ text|escapejs }}";
+    const startBtn = document.getElementById('startBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const rateRange = document.getElementById('rateRange');
+    const rateLabel = document.getElementById('rateLabel');
+    const statusEl = document.getElementById('status');
+
+    let chunks = [];
+    let index = 0;
+    let speaking = false;
+    let paused = false;
+    let stopped = false;
+    let currentVoice = null;
+
+    function buildChunks(text) {
+        const sentences = text.match(/[^。！？!?；;\n]+[。！？!?；;]?/g) || [text];
+        const result = [];
+        let buf = '';
+        for (const s of sentences) {
+            if (buf && (buf + s).length > 100) {
+                result.push(buf);
+                buf = '';
+            }
+            buf += s;
+            if (buf.length >= 100) {
+                result.push(buf);
+                buf = '';
+            }
+        }
+        if (buf) result.push(buf);
+        return result.length ? result : [text];
+    }
+
+    function pickVoice() {
+        const voices = window.speechSynthesis.getVoices();
+        currentVoice = voices.find(v => /^zh[-_]/i.test(v.lang)) || voices.find(v => /zh/i.test(v.lang)) || null;
+    }
+
+    function speakNext(i) {
+        if (stopped) return;
+        if (i >= chunks.length) {
+            finish();
+            return;
+        }
+        index = i;
+        const utter = new SpeechSynthesisUtterance(chunks[i]);
+        utter.lang = 'zh-CN';
+        utter.rate = parseFloat(rateRange.value);
+        if (currentVoice) utter.voice = currentVoice;
+        utter.onend = () => { if (!stopped && !paused) speakNext(i + 1); };
+        utter.onerror = (e) => {
+            if (e.error === 'interrupted' || e.error === 'canceled') return;
+            statusEl.textContent = '朗读中断：' + (e.error || '未知错误');
+            finish();
+        };
+        window.speechSynthesis.speak(utter);
+        statusEl.textContent = `正在朗读 ${i + 1}/${chunks.length} 段…`;
+    }
+
+    function finish() {
+        speaking = false;
+        paused = false;
+        stopped = false;
+        startBtn.disabled = false;
+        startBtn.textContent = '重新朗读';
+        pauseBtn.disabled = true;
+        pauseBtn.textContent = '暂停';
+        stopBtn.disabled = true;
+        statusEl.textContent = '朗读完成。';
+    }
+
+    function startSpeaking() {
+        if (!('speechSynthesis' in window)) {
+            statusEl.textContent = '当前浏览器不支持语音朗读，请使用 Edge / Chrome。';
+            return;
+        }
+        window.speechSynthesis.cancel();
+        chunks = buildChunks(fullText);
+        index = 0;
+        speaking = true;
+        paused = false;
+        stopped = false;
+        pickVoice();
+        startBtn.disabled = true;
+        pauseBtn.disabled = false;
+        pauseBtn.textContent = '暂停';
+        stopBtn.disabled = false;
+        speakNext(0);
+    }
+
+    startBtn.addEventListener('click', startSpeaking);
+
+    pauseBtn.addEventListener('click', () => {
+        if (!speaking) return;
+        if (paused) {
+            window.speechSynthesis.resume();
+            paused = false;
+            pauseBtn.textContent = '暂停';
+            statusEl.textContent = `继续朗读 ${index + 1}/${chunks.length} 段…`;
+        } else {
+            window.speechSynthesis.pause();
+            paused = true;
+            pauseBtn.textContent = '继续';
+            statusEl.textContent = '已暂停。';
+        }
+    });
+
+    stopBtn.addEventListener('click', () => {
+        stopped = true;
+        speaking = false;
+        paused = false;
+        window.speechSynthesis.cancel();
+        startBtn.disabled = false;
+        startBtn.textContent = '重新朗读';
+        pauseBtn.disabled = true;
+        pauseBtn.textContent = '暂停';
+        stopBtn.disabled = true;
+        statusEl.textContent = '已停止。';
+    });
+
+    rateRange.addEventListener('input', () => {
+        rateLabel.textContent = rateRange.value + 'x';
+    });
+
+    if ('speechSynthesis' in window) {
+        // 等语音列表就绪后自动开始朗读
+        let autoStarted = false;
+        const autoStart = () => {
+            if (autoStarted) return;
+            autoStarted = true;
+            pickVoice();
+            setTimeout(() => {
+                if (!speaking) startSpeaking();
+            }, 500);
+        };
+        const waitVoices = (tries = 0) => {
+            if (window.speechSynthesis.getVoices().length || tries > 20) {
+                autoStart();
+            } else {
+                setTimeout(() => waitVoices(tries + 1), 100);
+            }
+        };
+        window.speechSynthesis.onvoiceschanged = pickVoice;
+        window.addEventListener('load', () => waitVoices());
+        if (document.readyState === 'complete') waitVoices();
+    } else {
+        startBtn.disabled = true;
+        statusEl.textContent = '当前浏览器不支持语音朗读，请使用 Edge / Chrome。';
+    }
+
+    window.addEventListener('beforeunload', () => window.speechSynthesis.cancel());
+</script>
+</body>
+</html>

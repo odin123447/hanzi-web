@@ -837,7 +837,7 @@
                 <div v-show="showBatch" class="batch-body">
                     <p class="batch-hint">
                         输入或粘贴一段文本（如诗句、短文），系统会自动识别其中的所有汉字并渲染为<strong>小篆字形</strong>（可设置是否保留标点、选择字形颜色），
-                        生成 <code>.docx</code> 文档下载，单元格下方附带楷书对照。单次最多 1000 字。
+                        生成 <code>.docx</code> 文档下载，单元格下方附带楷书对照。超过 1000 字会按每批 1000 字依次生成多个文档并逐个下载。
                     </p>
                     <textarea v-model="batchText"
                               placeholder="例如：山重水复疑无路，柳暗花明又一村"></textarea>
@@ -871,7 +871,7 @@
                     <div class="batch-upload">
                         <div class="batch-upload-text">
                             <strong>上传文档批量转换</strong>
-                            <span>支持 .docx / .pdf（≤ 10 MB，扫描版 PDF 无法识别文字），提取文字后按小篆生成 Word</span>
+                            <span>支持 .docx / .pdf（扫描版 PDF 无法识别文字），提取文字后按小篆生成 Word，超过 1000 字依次分批生成文档并逐个下载</span>
                         </div>
                         <div class="batch-upload-actions">
                             <input ref="docFile" class="batch-file-input" type="file"
@@ -1040,7 +1040,7 @@
     <script>
     const API_XIAOZHUAN = "{% url 'xiaozhuan22:convert' %}";
     const API_EXPORT_WORD = "{% url 'xiaozhuan22:export_word' %}";
-    const API_EXPORT_WORD_UPLOAD = "{% url 'xiaozhuan22:export_word_upload' %}";
+    const API_EXTRACT_DOCUMENT = "{% url 'xiaozhuan22:extract_document' %}";
     const CSRF_TOKEN = "{{ csrf_token }}";
     </script>
     <script src="/static/vue.global.js"></script>
@@ -1095,17 +1095,18 @@
                         return
                     }
 
-                    const readyFonts = []
-                    for (let f of data.fonts) {
+                    const loaded = await Promise.all(data.fonts.map(async (f) => {
                         try {
                             const face = new FontFace(f.name, `url(${f.url})`)
                             await face.load()
                             document.fonts.add(face)
-                            readyFonts.push(f)
+                            return f
                         } catch (err) {
                             console.error("字体下载失败:", f.name, err)
+                            return null
                         }
-                    }
+                    }))
+                    const readyFonts = loaded.filter(Boolean)
 
                     this.currentChar = data.char
                     this.charInfo = data.info
@@ -1224,7 +1225,7 @@
                 link.href = canvas.toDataURL('image/png')
                 link.click()
             },
-            exportWord() {
+            async exportWord() {
                 const chars = this.keepPunct
                     ? this.batchText.replace(/\s+/g, '')
                     : (this.batchText.match(/[\u4e00-\u9fff]/g) || []).join('')
@@ -1232,21 +1233,57 @@
                     alert(this.keepPunct ? '请先输入包含汉字的文本' : '未识别到汉字（已关闭标点符号）')
                     return
                 }
-                if (chars.length > 1000) {
-                    alert('单次最多导出 1000 个汉字，请分批处理')
-                    return
+                const chunks = this.splitChunks(chars)
+                for (let i = 0; i < chunks.length; i++) {
+                    const name = chunks.length > 1
+                        ? `小篆字形导出_第${i + 1}批.docx`
+                        : '小篆字形导出.docx'
+                    const ok = await this.downloadWord(chunks[i], name)
+                    if (!ok) return
                 }
-                const params = new URLSearchParams({
-                    chars: chars,
-                    punct: this.keepPunct ? '1' : '0',
-                    color: this.batchColor.replace('#', '')
-                })
-                const url = `${API_EXPORT_WORD}?${params.toString()}`
-                const a = document.createElement('a')
-                a.href = url
-                document.body.appendChild(a)
-                a.click()
-                document.body.removeChild(a)
+            },
+            splitChunks(chars) {
+                const size = 1000
+                const chunks = []
+                for (let i = 0; i < chars.length; i += size) {
+                    chunks.push(chars.slice(i, i + size))
+                }
+                return chunks
+            },
+            async downloadWord(chars, downloadName) {
+                try {
+                    const form = new FormData()
+                    form.append('chars', chars)
+                    form.append('punct', this.keepPunct ? '1' : '0')
+                    form.append('color', this.batchColor.replace('#', ''))
+                    const resp = await fetch(API_EXPORT_WORD, {
+                        method: 'POST',
+                        headers: { 'X-CSRFToken': CSRF_TOKEN },
+                        body: form
+                    })
+                    const contentType = resp.headers.get('content-type') || ''
+                    if (!resp.ok || contentType.includes('application/json')) {
+                        const data = await resp.json().catch(() => ({}))
+                        alert(data.msg || '导出失败')
+                        return false
+                    }
+                    const blob = await resp.blob()
+                    const blobUrl = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = blobUrl
+                    a.download = downloadName
+                    document.body.appendChild(a)
+                    a.click()
+                    document.body.removeChild(a)
+                    URL.revokeObjectURL(blobUrl)
+                    // 连续下载之间留出间隔，避免被浏览器拦截
+                    await new Promise(r => setTimeout(r, 300))
+                    return true
+                } catch (e) {
+                    console.error(e)
+                    alert('导出失败，请稍后重试')
+                    return false
+                }
             },
             async uploadDoc(event) {
                 const file = event.target.files && event.target.files[0]
@@ -1256,10 +1293,6 @@
                     alert('仅支持 .docx 或 .pdf 格式的文档')
                     return
                 }
-                if (file.size > 10 * 1024 * 1024) {
-                    alert('文档大小不能超过 10 MB')
-                    return
-                }
 
                 this.uploading = true
                 this.uploadName = file.name
@@ -1267,32 +1300,34 @@
                     const form = new FormData()
                     form.append('file', file)
                     form.append('punct', this.keepPunct ? '1' : '0')
-                    form.append('color', this.batchColor.replace('#', ''))
-                    const resp = await fetch(API_EXPORT_WORD_UPLOAD, {
+                    const resp = await fetch(API_EXTRACT_DOCUMENT, {
                         method: 'POST',
                         headers: { 'X-CSRFToken': CSRF_TOKEN },
                         body: form
                     })
-                    const contentType = resp.headers.get('content-type') || ''
-                    if (!resp.ok || contentType.includes('application/json')) {
-                        const data = await resp.json().catch(() => ({}))
-                        alert(data.msg || '文档转换失败')
+                    const data = await resp.json().catch(() => ({}))
+                    if (!resp.ok || data.code !== 200 || !data.text) {
+                        alert(data.msg || '文档解析失败')
                         return
                     }
-                    const blob = await resp.blob()
-                    const blobUrl = URL.createObjectURL(blob)
-                    const a = document.createElement('a')
-                    a.href = blobUrl
-                    a.download = file.name.replace(/\.(docx|pdf)$/i, '') + '_小篆.docx'
-                    document.body.appendChild(a)
-                    a.click()
-                    document.body.removeChild(a)
-                    URL.revokeObjectURL(blobUrl)
+                    const chunks = this.splitChunks(data.text)
+                    const base = file.name.replace(/\.(docx|pdf)$/i, '')
+                    for (let i = 0; i < chunks.length; i++) {
+                        const name = chunks.length > 1
+                            ? `${base}_小篆_第${i + 1}批.docx`
+                            : `${base}_小篆.docx`
+                        if (chunks.length > 1) {
+                            this.uploadName = `正在导出第 ${i + 1}/${chunks.length} 批…`
+                        }
+                        const ok = await this.downloadWord(chunks[i], name)
+                        if (!ok) return
+                    }
                 } catch (e) {
                     console.error(e)
                     alert('上传失败，请稍后重试')
                 } finally {
                     this.uploading = false
+                    this.uploadName = file.name
                 }
             },
         }
